@@ -8,12 +8,14 @@ button.on{background:#e8b86d;color:#1a1200;font-weight:700}#gauge{font-size:60px
 <div class="k"><span id="gauge">0</span> <small>كم/س</small> <small id="info">اضغط «ابدأ» قبل ما تتحرك.</small></div>
 <div class="k" id="say" aria-live="polite"></div>
 <div class="k"><button class="on" id="go">ابدأ الرحلة</button><button id="mus">▶ موسيقى</button><button id="talk" class="on">🔊 الناطق</button>
+<div>الوجهة: <select id="dest"><option value="fal">الفلوجة</option><option value="dora">الدورة (بغداد)</option><option value="pin">نقطة على الخريطة</option></select><br><small>أو المس الخريطة على المكان اللي تريده، قبل ما تتحرك.</small></div>
 <div>حد السرعة هسه (حسب الشاخصة):<br><span id="lims"></span></div>
 <div>الموسيقى: <select id="inst"><option value="ney">ناي</option><option value="vio">كمان</option><option value="file">ملفي</option></select>
 <input type="file" id="mf" accept="audio/*,.m4a,.mp3"><input type="range" id="mv" min="0" max="100" value="35" dir="ltr" aria-label="صوت الموسيقى"></div>
 <small>أداة تذكير مو بديل عن انتباهك والشواخص. لا تلمس الموبايل وأنت تسوق، خلّيها للراكب.</small></div>
 <script>
-const $=i=>document.getElementById(i),DEST=[33.3500,43.7830];
+const $=i=>document.getElementById(i),PLACES={fal:[33.3500,43.7830],dora:[33.2500,44.4000]};
+let DEST=PLACES.fal,dname="fal";
 let talk=true,musicOn=false,run=true,busy=false;
 /* الموسيقى: لحن أصلي بمقام حزين */
 let ac,master,verb,noise,mtimer,next=0,step=0;
@@ -56,12 +58,15 @@ $('mf').onchange=()=>{const f=$('mf').files[0];if(!f)return;audio();if(!el){el=n
 $('talk').onclick=()=>{talk=!talk;$('talk').className=talk?'on':'';if(!talk)stopVoice()};
 let limit=80;[60,80,100,120].forEach(v=>{const b=document.createElement('button');b.textContent=v;if(v==limit)b.className='on';b.onclick=()=>{limit=v;[...$('lims').children].forEach(x=>x.className=x==b?'on':'')};$('lims').append(b)});
 let map,me,line,route,started=false,last,travel=0,overSince=0,warned=0,level=0,done={},routing=false,routeAt=0,lock,arrived=false;
-if(window.L){map=L.map('map').setView([33.33,44.08],10);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);L.marker(DEST).addTo(map).bindPopup('الفلوجة')}
+let mark;
+if(window.L){map=L.map('map').setView([33.33,44.08],10);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);mark=L.marker(DEST).addTo(map);map.on('click',e=>{$('dest').value='pin';setDest([e.latlng.lat,e.latlng.lng],'pin')})}
 else $('info').textContent='الخريطة ما تحملت. تأكد من الإنترنت.';
+function setDest(p,n){DEST=p;dname=n;route=null;routeAt=0;arrived=false;delete done.near;travel=0;if(line){line.remove();line=null}if(mark)mark.setLatLng(p);if(last)getRoute(last.p);else if(map)map.setView(p,13)}
+$('dest').onchange=()=>{const n=$('dest').value;if(PLACES[n])setDest(PLACES[n],n);else $('info').textContent='المس الخريطة على المكان اللي تريده.'};
 const dist=(a,b)=>{const r=Math.PI/180,x=(b[1]-a[1])*r*Math.cos((a[0]+b[0])/2*r),y=(b[0]-a[0])*r;return Math.hypot(x,y)*6371000};
-async function getRoute(p){if(routing||Date.now()-routeAt<20000)return;routing=true;routeAt=Date.now();
+async function getRoute(p){if(routing||Date.now()-routeAt<20000)return;routing=true;routeAt=Date.now();const to=DEST;
 try{const j=await(await fetch(`https://router.project-osrm.org/route/v1/driving/${p[1]},${p[0]};${DEST[1]},${DEST[0]}?overview=full&geometries=geojson`)).json();
-route=j.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]);if(map){if(line)line.remove();line=L.polyline(route,{color:'#e8890c',weight:6}).addTo(map)}}catch(e){$('info').textContent='ما گدرت أجيب الطريق، راح أحاول مرة ثانية.'}routing=false}
+if(to!==DEST){routing=false;routeAt=0;return}route=j.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]);if(map){if(line)line.remove();line=L.polyline(route,{color:'#e8890c',weight:6}).addTo(map)}}catch(e){$('info').textContent='ما گدرت أجيب الطريق، راح أحاول مرة ثانية.'}routing=false}
 function remaining(p){if(!route)return null;let best=0,bd=1e12;route.forEach((q,i)=>{const d=dist(p,q);if(d<bd){bd=d;best=i}});let m=0;for(let i=best;i<route.length-1;i++)m+=dist(route[i],route[i+1]);return{km:(m+bd)/1000,off:bd}}
 const once=(k,urgent)=>{if(!done[k]){done[k]=1;say(M[k],urgent)}};
 function pos(g){const c=g.coords,p=[c.latitude,c.longitude],now=g.timestamp;
@@ -72,8 +77,8 @@ if(last){const d=dist(last.p,p);if(d>8){travel+=d/1000;last={p,t:now}}else last.
 v=Math.round(v||0);$('gauge').textContent=v;$('gauge').className=v>limit+5?'bad':'';
 const r=remaining(p);if(!route||(r&&r.off>300))getRoute(p);
 if(r)$('info').textContent='باقي تقريباً '+r.km.toFixed(1)+' كم';
-if(travel>3)once('gap');if(travel>12&&v>70)once('hw');if(travel>25)once('reck');
-if(dist(p,DEST)<9000&&travel>5)once('near');
+if(travel>3)once('gap');if(dname=='fal'&&travel>12&&v>70)once('hw');if(travel>25)once('reck');
+if(dname=='fal'&&dist(p,DEST)<9000&&travel>5)once('near');
 if(dist(p,DEST)<800&&travel>2&&!arrived){arrived=true;say(M.arrive,true)}
 const o=v-limit;if(o>5){if(!overSince)overSince=now;const l=o>25?2:1;if(now-overSince>4000&&(l>level||now-warned>45000)){level=l;warned=now;say(l==2?M.danger:M.slow,true)}}else{overSince=0;if(o<=0)level=0}}
 $('go').onclick=async()=>{if(started)return;if(!navigator.geolocation){$('info').textContent='جهازك ما يدعم تحديد الموقع.';return}started=true;$('go').textContent='الرحلة شغالة';
